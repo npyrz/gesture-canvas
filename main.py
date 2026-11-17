@@ -1,0 +1,141 @@
+"""
+main.py - Main Driver for CS 415 Final Project
+"""
+
+import cv2
+from filters import GaussianFilter
+from hand_tracker import HandTracker
+from gesture_engine import GestureEngine, GestureState
+from canvas import VirtualCanvas
+
+
+
+def trackbar(val):
+    pass
+
+def turnOnCamera(cam_idx, width, height):
+    """Opens a camera by index and configures resolution."""
+    cap = cv2.VideoCapture(cam_idx)
+    if cap.isOpened():
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        ret, _ = cap.read()
+        if ret:
+            return cap
+        cap.release()
+    return None
+
+
+def other_camera(maxTested=4):
+    """Detects  cameras to swap to"""
+    available = []
+    for idx in range(maxTested):
+        cap = cv2.VideoCapture(idx)
+        if cap.isOpened():
+            ret, _ = cap.read()
+            if ret:
+                available.append(idx)
+            cap.release()
+    return available if available else [0]
+
+
+def main():
+    WIDTH, HEIGHT = 1280, 720
+
+    availableCams = other_camera(maxTested=4)
+    print(f"Detected Camera: {availableCams}")
+
+    cam_list_pos = 0
+    currentCamIdx = availableCams[cam_list_pos]
+    cap = turnOnCamera(currentCamIdx, WIDTH, HEIGHT)
+
+    tracker = HandTracker()
+    gesture_engine = GestureEngine(pinchRatio=0.35, fistRatio=0.65)
+    canvas = VirtualCanvas(WIDTH, HEIGHT)
+    gaussian_filter = GaussianFilter(kernelSize=5, sigma=1.5)
+
+    cv2.namedWindow("CS 415 Project")
+    cv2.createTrackbar("Kernel Size", "CS 415 Project", 5, 25, trackbar)
+    cv2.createTrackbar("Sigma (x10)", "CS 415 Project", 15, 100, trackbar)
+
+    while True:
+        success, frame = cap.read()
+
+        # Resize frame if the switched camera has a different native resolution
+        if frame.shape[1] != WIDTH or frame.shape[0] != HEIGHT:
+            frame = cv2.resize(frame, (WIDTH, HEIGHT))
+
+        frame = cv2.flip(frame, 1)
+        h, w, _ = frame.shape
+
+        # Update Gaussian Filter parameters from UI sliders
+        k_size = max(cv2.getTrackbarPos("Kernel Size", "CS 415 Project"), 1)
+        sigma = max(cv2.getTrackbarPos("Sigma (x10)", "CS 415 Project") / 10.0, 0.1)
+        gaussian_filter.liveUpdates(k_size, sigma)
+
+        gesture = GestureState.NONE
+        filteredPt = None
+        brushSize = 6
+
+        results = tracker.processFrame(frame)
+        if results.multi_hand_landmarks:
+            hand_lms = results.multi_hand_landmarks[0]
+            tracker.handSkeleton(frame, hand_lms)
+            lms = tracker.getLandmarkPositions(hand_lms, w, h)
+
+            palm_scale = tracker.palmScaling(lms)
+            brushSize = tracker.brushThickness(lms)
+            gesture = gesture_engine.classify(lms, palm_scale)
+
+            # Smooth fingertip coordinate with Gaussian filter
+            filteredPt = gaussian_filter.filter(lms[8])
+        else:
+            canvas.endStroke()
+            gaussian_filter.reset()
+
+        # Execute Canvas State Machine
+        if gesture == GestureState.DRAW and filteredPt is not None:
+            cv2.circle(frame, tuple(filteredPt), brushSize, canvas.currentColor, -1)
+            canvas.drawStroke(filteredPt, brushSize)
+        elif gesture == GestureState.HOVER and filteredPt is not None:
+            canvas.endStroke()
+            cv2.circle(frame, tuple(filteredPt), 10, (0, 255, 255), 2)
+            cv2.circle(frame, tuple(filteredPt), 4, (0, 255, 0), -1)
+        elif gesture == GestureState.CLEAR:
+            canvas.clear()
+        else:
+            canvas.endStroke()
+
+        # Virtual Canvas over Webcam Frame
+        output = canvas.blend(frame)
+
+        # HUD Overlay
+        cv2.putText(output, f"Camera ID: {currentCamIdx}", (25, 40),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
+        cv2.putText(output, f"State: {gesture} | Color: {canvas.currentColorName} | Brush Z-Size: {brushSize}px",
+                    (25, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        cv2.putText(output, "Pinch: Draw | Fist: Clear | 'V': Switch Cam | 'C': Color | 'Q': Quit",
+                    (25, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
+
+        cv2.imshow("CS 415 Project", output)
+
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q'):
+            break
+        elif key == ord('c'):
+            canvas.cycleColors()
+        elif key == ord('v'):
+            # Cycle to next  camera
+            camListPos = (camListPos + 1) % len(availableCams)
+            nextCamIdx = availableCams[camListPos]
+            print(f"Switching to Camera {nextCamIdx}...")
+            cap.release()
+            new_cap = turnOnCamera(nextCamIdx, WIDTH, HEIGHT)
+            cap = new_cap
+            currentCamIdx = nextCamIdx
+            canvas.endStroke()
+            gaussian_filter.reset()
+
+
+if __name__ == "__main__":
+    main()
