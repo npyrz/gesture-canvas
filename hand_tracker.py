@@ -35,12 +35,20 @@ class HandTracker:
         Computes the distance between the wrist (0) and middle finger joint (9).
         """
         wrist = landmarks_dict[0]
-        middle_mcp = landmarks_dict[9]
-        return float(max(np.linalg.norm(wrist - middle_mcp), 1.0))
+        middle_start = landmarks_dict[9]
+        return float(max(np.linalg.norm(wrist - middle_start), 1.0))
 
     def brushThickness(self, landmarks_dict):
-        palm_length = self.palmScaling(landmarks_dict)
-        return int(np.clip(palm_length / 14.0, 3, 22))
+        """
+        Calculates the brush thickness by normilzing the distance between thumb (4) and index (8)
+        """
+        palm_scale = self.palmScaling(landmarks_dict)
+        index_tip = landmarks_dict[8]
+        middle_tip = landmarks_dict[12]
+        norm_spread = np.linalg.norm(index_tip - middle_tip) / palm_scale
+
+        scale_size = np.interp(norm_spread, [0.2, 0.90],[3, 45])
+        return int(np.clip(scale_size, 3, 45))
 
     def handSkeleton(self, frame_bgr, hand_landmarks):
         self.mp_draw.draw_landmarks(

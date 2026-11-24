@@ -58,6 +58,10 @@ def main():
     cv2.createTrackbar("Kernel Size", "CS 415 Project", 5, 25, trackbar)
     cv2.createTrackbar("Sigma (x10)", "CS 415 Project", 15, 100, trackbar)
 
+    brushSize = 8
+    prev_gesture = GestureState.NONE
+    resize_hold_frames = 0
+    resize_hold_require = 10
     while True:
         success, frame = cap.read()
 
@@ -75,7 +79,6 @@ def main():
 
         gesture = GestureState.NONE
         filteredPt = None
-        brushSize = 6
 
         results = tracker.processFrame(frame)
         if results.multi_hand_landmarks:
@@ -84,8 +87,16 @@ def main():
             lms = tracker.getLandmarkPositions(hand_lms, w, h)
 
             palm_scale = tracker.palmScaling(lms)
-            brushSize = tracker.brushThickness(lms)
             gesture = gesture_engine.classify(lms, palm_scale)
+
+            if prev_gesture == GestureState.DRAW and gesture == GestureState.RESIZE:
+                gesture = GestureState.HOVER
+
+            if gesture == GestureState.RESIZE:
+                resize_hold_frames += 1
+
+            else:
+                resize_hold_frames = 0
 
             # Smooth fingertip coordinate with Gaussian filter
             filteredPt = gaussian_filter.filter(lms[8])
@@ -97,6 +108,21 @@ def main():
         if gesture == GestureState.DRAW and filteredPt is not None:
             cv2.circle(frame, tuple(filteredPt), brushSize, canvas.currentColor, -1)
             canvas.drawStroke(filteredPt, brushSize)
+
+        elif gesture == GestureState.RESIZE and lms is not None:
+            canvas.endStroke()
+            if resize_hold_frames >= resize_hold_require:
+                brushSize = tracker.brushThickness(lms)
+
+            #visualization
+            middle_pt = tuple(lms[8])
+            index_pt = tuple(lms[12])
+            mid_pt = ((index_pt[0] + middle_pt[0]) // 2, (index_pt[1] + middle_pt[1]) // 2)
+            cv2.line(frame, index_pt, mid_pt, (255,0,255), 2)
+            cv2.circle(frame, mid_pt, brushSize, canvas.currentColor, -1)
+            cv2.circle(frame, mid_pt, brushSize, (255,255,255), 2)
+
+
         elif gesture == GestureState.HOVER and filteredPt is not None:
             canvas.endStroke()
             cv2.circle(frame, tuple(filteredPt), 10, (0, 255, 255), 2)
@@ -106,6 +132,7 @@ def main():
         else:
             canvas.endStroke()
 
+        prev_gesture = gesture
         # Virtual Canvas over Webcam Frame
         output = canvas.blend(frame)
 
