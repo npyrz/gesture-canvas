@@ -37,6 +37,13 @@ class VirtualCanvas:
             cv2.line(self.canvas, tuple(self.prev_pt), tuple(current_pt), self.currentColor, thickness)
         self.prev_pt = tuple(current_pt)
 
+    def eraseStroke(self, current_pt, thickness):
+        current_pt = tuple(current_pt)
+        if self.prev_pt is not None:
+            cv2.line(self.canvas, self.prev_pt, current_pt, (0, 0, 0), thickness)
+        cv2.circle(self.canvas, current_pt, max(1, thickness // 2), (0, 0, 0), -1)
+        self.prev_pt = current_pt
+
     def endStroke(self):
         self.prev_pt = None
 

@@ -59,6 +59,8 @@ def main():
     cv2.createTrackbar("Sigma (x10)", "CS 415 Project", 15, 100, trackbar)
 
     brushSize = 8
+    eraserSize = 30
+    eraserMode = False
     prev_gesture = GestureState.NONE
     resize_hold_frames = 0
     resize_hold_require = 10
@@ -106,27 +108,37 @@ def main():
 
         # Execute Canvas State Machine
         if gesture == GestureState.DRAW and filteredPt is not None:
-            cv2.circle(frame, tuple(filteredPt), brushSize, canvas.currentColor, -1)
-            canvas.drawStroke(filteredPt, brushSize)
+            if eraserMode:
+                canvas.eraseStroke(filteredPt, eraserSize)
+            else:
+                cv2.circle(frame, tuple(filteredPt), brushSize, canvas.currentColor, -1)
+                canvas.drawStroke(filteredPt, brushSize)
 
         elif gesture == GestureState.RESIZE and lms is not None:
             canvas.endStroke()
             if resize_hold_frames >= resize_hold_require:
-                brushSize = tracker.brushThickness(lms)
+                if eraserMode:
+                    eraserSize = tracker.brushThickness(lms)
+                else:
+                    brushSize = tracker.brushThickness(lms)
 
             #visualization
             middle_pt = tuple(lms[8])
             index_pt = tuple(lms[12])
             mid_pt = ((index_pt[0] + middle_pt[0]) // 2, (index_pt[1] + middle_pt[1]) // 2)
             cv2.line(frame, index_pt, mid_pt, (255,0,255), 2)
-            cv2.circle(frame, mid_pt, brushSize, canvas.currentColor, -1)
-            cv2.circle(frame, mid_pt, brushSize, (255,255,255), 2)
+            if eraserMode:
+                cv2.circle(frame, mid_pt, max(1, eraserSize // 2), (255,255,255), 2)
+            else:
+                cv2.circle(frame, mid_pt, brushSize, canvas.currentColor, -1)
+                cv2.circle(frame, mid_pt, brushSize, (255,255,255), 2)
 
 
         elif gesture == GestureState.HOVER and filteredPt is not None:
             canvas.endStroke()
-            cv2.circle(frame, tuple(filteredPt), 10, (0, 255, 255), 2)
-            cv2.circle(frame, tuple(filteredPt), 4, (0, 255, 0), -1)
+            if not eraserMode:
+                cv2.circle(frame, tuple(filteredPt), 10, (0, 255, 255), 2)
+                cv2.circle(frame, tuple(filteredPt), 4, (0, 255, 0), -1)
         elif gesture == GestureState.CLEAR:
             canvas.clear()
         else:
@@ -136,12 +148,22 @@ def main():
         # Virtual Canvas over Webcam Frame
         output = canvas.blend(frame)
 
+        if eraserMode and filteredPt is not None and gesture in (GestureState.DRAW, GestureState.HOVER):
+            radius = max(1, eraserSize // 2)
+            cv2.circle(output, tuple(filteredPt), radius, (0, 0, 0), 4)
+            cv2.circle(output, tuple(filteredPt), radius, (255, 255, 255), 2)
+
         # HUD Overlay
+        tool = "ERASER" if eraserMode else "BRUSH"
+        activeSize = eraserSize if eraserMode else brushSize
+        state = "ERASING" if eraserMode and gesture == GestureState.DRAW else gesture
         cv2.putText(output, f"Camera ID: {currentCamIdx}", (25, 40),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
-        cv2.putText(output, f"State: {gesture} | Color: {canvas.currentColorName} | Brush Z-Size: {brushSize}px",
+        cv2.putText(output, f"State: {state} | Tool: {tool} | Color: {canvas.currentColorName} | Size: {activeSize}px",
                     (25, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-        cv2.putText(output, "Pinch: Draw | Fist: Clear | 'V': Switch Cam | 'C': Color | 'Q': Quit",
+        cv2.putText(output, "Pinch: Draw/Erase | Peace: Resize active tool | Fist: Clear",
+                    (25, h - 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
+        cv2.putText(output, "'E': Toggle Eraser | 'V': Switch Cam | 'C': Color | 'Q': Quit",
                     (25, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
 
         cv2.imshow("CS 415 Project", output)
@@ -149,6 +171,9 @@ def main():
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
             break
+        elif key == ord('e'):
+            eraserMode = not eraserMode
+            canvas.endStroke()
         elif key == ord('c'):
             canvas.cycleColors()
         elif key == ord('v'):
