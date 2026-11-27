@@ -3,6 +3,8 @@ canvas.py - Virtual Drawing Layer & overlaying
 """
 
 from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -94,6 +96,37 @@ class VirtualCanvas:
         self._undo_stack.append(self.canvas.copy())
         self.canvas[:] = self._redo_stack.pop()
         return True
+
+    def saveDrawing(self, output_dir=None, frame_bgr=None):
+        """Export current ink as a PNG on white or an optional camera frame."""
+        kind = "drawing" if frame_bgr is None else "webcam"
+        if frame_bgr is None:
+            frame_bgr = np.full_like(self.canvas, 255)
+        elif frame_bgr.shape != self.canvas.shape:
+            raise ValueError("Background frame must match the canvas dimensions")
+
+        success, encoded = cv2.imencode(".png", self.blend(frame_bgr))
+        if not success:
+            raise OSError("Could not encode the drawing as PNG")
+
+        directory = (
+            Path(output_dir) if output_dir is not None
+            else Path(__file__).resolve().parent / "drawings"
+        )
+        directory.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%fZ")
+        suffix = 0
+        while True:
+            extra = f"_{suffix}" if suffix else ""
+            path = directory / f"{kind}_{timestamp}{extra}.png"
+            try:
+                target = path.open("xb")
+                break
+            except FileExistsError:
+                suffix += 1
+        with target:
+            target.write(encoded.tobytes())
+        return path
 
     def blend(self, frame_bgr):
         gray = cv2.cvtColor(self.canvas, cv2.COLOR_BGR2GRAY)

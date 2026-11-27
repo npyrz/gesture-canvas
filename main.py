@@ -2,6 +2,8 @@
 main.py - Main Driver for CS 415 Final Project
 """
 
+from time import monotonic
+
 import cv2
 from filters import GaussianFilter
 from hand_tracker import HandTracker
@@ -65,6 +67,9 @@ def main():
     prev_gesture = GestureState.NONE
     resize_hold_frames = 0
     resize_hold_require = 10
+    save_notice = ""
+    save_notice_until = 0.0
+    save_failed = False
     while True:
         success, frame = cap.read()
 
@@ -73,6 +78,8 @@ def main():
             frame = cv2.resize(frame, (WIDTH, HEIGHT))
 
         frame = cv2.flip(frame, 1)
+        # Preserve the camera image before drawing skeletons, cursors, or HUD
+        camera_frame = frame.copy()
         h, w, _ = frame.shape
 
         # Update Gaussian Filter parameters from UI sliders
@@ -171,9 +178,15 @@ def main():
                     cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
         cv2.putText(output, f"State: {state} | Tool: {tool} | Color: {canvas.currentColorName} | Size: {activeSize}px",
                     (25, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        if monotonic() < save_notice_until:
+            notice_color = (0, 0, 255) if save_failed else (0, 255, 0)
+            cv2.putText(output, save_notice, (25, 110),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, notice_color, 2)
         cv2.putText(output, "Pinch: Draw/Erase | Peace: Resize active tool | Fist: Clear",
-                    (25, h - 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
+                    (25, h - 75), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
         cv2.putText(output, "'E': Eraser | 'Z': Undo | 'Y': Redo | 'V': Camera | 'C': Color | 'Q': Quit",
+                    (25, h - 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
+        cv2.putText(output, "'S': Save Drawing | 'B': Save with Webcam Background",
                     (25, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
 
         cv2.imshow("CS 415 Project", output)
@@ -181,6 +194,18 @@ def main():
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
             break
+        elif key in (ord('s'), ord('b')):
+            try:
+                background = camera_frame if key == ord('b') else None
+                path = canvas.saveDrawing(frame_bgr=background)
+                save_notice = f"Saved: {path.name}"
+                save_failed = False
+                print(f"Saved drawing to {path}")
+            except (OSError, cv2.error, ValueError) as error:
+                save_notice = "Save failed. See terminal for details."
+                save_failed = True
+                print(f"Could not save drawing: {error}")
+            save_notice_until = monotonic() + 4.0
         elif key == ord('z'):
             canvas.undo()
             history_paused = gesture in (GestureState.DRAW, GestureState.CLEAR)
