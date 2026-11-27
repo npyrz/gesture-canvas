@@ -61,6 +61,7 @@ def main():
     brushSize = 8
     eraserSize = 30
     eraserMode = False
+    history_paused = False
     prev_gesture = GestureState.NONE
     resize_hold_frames = 0
     resize_hold_require = 10
@@ -106,8 +107,15 @@ def main():
             canvas.endStroke()
             gaussian_filter.reset()
 
+        # Require a gesture release after history changes so a held pinch/fist
+        # cannot immediately redraw or clear the restored canvas.
+        if gesture not in (GestureState.DRAW, GestureState.CLEAR):
+            history_paused = False
+
         # Execute Canvas State Machine
-        if gesture == GestureState.DRAW and filteredPt is not None:
+        if history_paused:
+            canvas.endStroke()
+        elif gesture == GestureState.DRAW and filteredPt is not None:
             if eraserMode:
                 canvas.eraseStroke(filteredPt, eraserSize)
             else:
@@ -157,13 +165,15 @@ def main():
         tool = "ERASER" if eraserMode else "BRUSH"
         activeSize = eraserSize if eraserMode else brushSize
         state = "ERASING" if eraserMode and gesture == GestureState.DRAW else gesture
+        if history_paused:
+            state = "RELEASE TO RESUME"
         cv2.putText(output, f"Camera ID: {currentCamIdx}", (25, 40),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
         cv2.putText(output, f"State: {state} | Tool: {tool} | Color: {canvas.currentColorName} | Size: {activeSize}px",
                     (25, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
         cv2.putText(output, "Pinch: Draw/Erase | Peace: Resize active tool | Fist: Clear",
                     (25, h - 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
-        cv2.putText(output, "'E': Toggle Eraser | 'V': Switch Cam | 'C': Color | 'Q': Quit",
+        cv2.putText(output, "'E': Eraser | 'Z': Undo | 'Y': Redo | 'V': Camera | 'C': Color | 'Q': Quit",
                     (25, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
 
         cv2.imshow("CS 415 Project", output)
@@ -171,10 +181,17 @@ def main():
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
             break
+        elif key == ord('z'):
+            canvas.undo()
+            history_paused = gesture in (GestureState.DRAW, GestureState.CLEAR)
+        elif key == ord('y'):
+            canvas.redo()
+            history_paused = gesture in (GestureState.DRAW, GestureState.CLEAR)
         elif key == ord('e'):
             eraserMode = not eraserMode
             canvas.endStroke()
         elif key == ord('c'):
+            canvas.endStroke()
             canvas.cycleColors()
         elif key == ord('v'):
             # Cycle to next  camera
