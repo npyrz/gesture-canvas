@@ -41,7 +41,13 @@ class VirtualCanvas:
         return self.color_names[self.color_index]
 
     def cycleColors(self):
-        self.color_index = (self.color_index + 1) % len(self.colors)
+        self.selectColor((self.color_index + 1) % len(self.colors))
+
+    def selectColor(self, index):
+        if not 0 <= index < len(self.colors):
+            raise ValueError("Unknown color index")
+        self.endStroke()
+        self.color_index = index
 
     def drawStroke(self, current_pt, thickness):
         if self.prev_pt is not None:

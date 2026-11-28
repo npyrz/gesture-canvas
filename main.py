@@ -9,6 +9,7 @@ from filters import GaussianFilter
 from hand_tracker import HandTracker
 from gesture_engine import GestureEngine, GestureState
 from canvas import VirtualCanvas
+from palette import GestureColorPalette
 
 
 
@@ -54,6 +55,7 @@ def main():
     tracker = HandTracker()
     gesture_engine = GestureEngine(pinchRatio=0.35, fistRatio=0.65)
     canvas = VirtualCanvas(WIDTH, HEIGHT)
+    palette = GestureColorPalette(canvas.colors, canvas.color_names)
     gaussian_filter = GaussianFilter(kernelSize=5, sigma=1.5)
 
     cv2.namedWindow("CS 415 Project")
@@ -114,13 +116,19 @@ def main():
             canvas.endStroke()
             gaussian_filter.reset()
 
+        selected_color = palette.update(filteredPt, gesture == GestureState.HOVER)
+        if selected_color is not None:
+            canvas.selectColor(selected_color)
+            eraserMode = False
+        palette_active = palette.contains(filteredPt)
+
         # Require a gesture release after history changes so a held pinch/fist
         # cannot immediately redraw or clear the restored canvas.
         if gesture not in (GestureState.DRAW, GestureState.CLEAR):
             history_paused = False
 
         # Execute Canvas State Machine
-        if history_paused:
+        if history_paused or palette_active:
             canvas.endStroke()
         elif gesture == GestureState.DRAW and filteredPt is not None:
             if eraserMode:
@@ -163,7 +171,7 @@ def main():
         # Virtual Canvas over Webcam Frame
         output = canvas.blend(frame)
 
-        if eraserMode and filteredPt is not None and gesture in (GestureState.DRAW, GestureState.HOVER):
+        if eraserMode and not palette_active and filteredPt is not None and gesture in (GestureState.DRAW, GestureState.HOVER):
             radius = max(1, eraserSize // 2)
             cv2.circle(output, tuple(filteredPt), radius, (0, 0, 0), 4)
             cv2.circle(output, tuple(filteredPt), radius, (255, 255, 255), 2)
@@ -174,6 +182,8 @@ def main():
         state = "ERASING" if eraserMode and gesture == GestureState.DRAW else gesture
         if history_paused:
             state = "RELEASE TO RESUME"
+        elif palette_active:
+            state = "COLOR PALETTE"
         cv2.putText(output, f"Camera ID: {currentCamIdx}", (25, 40),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
         cv2.putText(output, f"State: {state} | Tool: {tool} | Color: {canvas.currentColorName} | Size: {activeSize}px",
@@ -189,6 +199,7 @@ def main():
         cv2.putText(output, "'S': Save Drawing | 'B': Save with Webcam Background",
                     (25, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
 
+        palette.draw(output, canvas.color_index, filteredPt)
         cv2.imshow("CS 415 Project", output)
 
         key = cv2.waitKey(1) & 0xFF
