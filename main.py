@@ -7,7 +7,7 @@ from time import monotonic
 import cv2
 from filters import GaussianFilter
 from hand_tracker import HandTracker
-from gesture_engine import GestureEngine, GestureState
+from gesture_engine import GestureEngine, GestureState, HoldToClear
 from canvas import VirtualCanvas
 from palette import GestureColorPalette
 
@@ -54,6 +54,7 @@ def main():
 
     tracker = HandTracker()
     gesture_engine = GestureEngine(pinchRatio=0.35, fistRatio=0.65)
+    clear_hold = HoldToClear(hold_seconds=1.0)
     canvas = VirtualCanvas(WIDTH, HEIGHT)
     palette = GestureColorPalette(canvas.colors, canvas.color_names)
     gaussian_filter = GaussianFilter(kernelSize=5, sigma=1.5)
@@ -127,6 +128,10 @@ def main():
         if gesture not in (GestureState.DRAW, GestureState.CLEAR):
             history_paused = False
 
+        clear_active = (gesture == GestureState.CLEAR and filteredPt is not None
+                        and not history_paused and not palette_active)
+        clear_requested = clear_hold.update(clear_active)
+
         # Execute Canvas State Machine
         if history_paused or palette_active:
             canvas.endStroke()
@@ -163,7 +168,9 @@ def main():
                 cv2.circle(frame, tuple(filteredPt), 10, (0, 255, 255), 2)
                 cv2.circle(frame, tuple(filteredPt), 4, (0, 255, 0), -1)
         elif gesture == GestureState.CLEAR:
-            canvas.clear()
+            canvas.endStroke()
+            if clear_requested:
+                canvas.clear()
         else:
             canvas.endStroke()
 
@@ -184,6 +191,8 @@ def main():
             state = "RELEASE TO RESUME"
         elif palette_active:
             state = "COLOR PALETTE"
+        elif clear_active:
+            state = "CLEARED - RELEASE FIST" if clear_hold.confirmed else "HOLD FIST TO CLEAR"
         cv2.putText(output, f"Camera ID: {currentCamIdx}", (25, 40),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
         cv2.putText(output, f"State: {state} | Tool: {tool} | Color: {canvas.currentColorName} | Size: {activeSize}px",
@@ -192,7 +201,7 @@ def main():
             notice_color = (0, 0, 255) if save_failed else (0, 255, 0)
             cv2.putText(output, save_notice, (25, 110),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, notice_color, 2)
-        cv2.putText(output, "Pinch: Draw/Erase | Peace: Resize active tool | Fist: Clear",
+        cv2.putText(output, "Pinch: Draw/Erase | Peace: Resize active tool | Hold Fist 1s: Clear",
                     (25, h - 75), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
         cv2.putText(output, "'E': Eraser | 'Z': Undo | 'Y': Redo | 'V': Camera | 'C': Color | 'Q': Quit",
                     (25, h - 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
@@ -200,6 +209,22 @@ def main():
                     (25, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
 
         palette.draw(output, canvas.color_index, filteredPt)
+        if clear_active:
+            left, top, bar_width = w - 420, 125, 370
+            color = (0, 255, 0) if clear_hold.confirmed else (0, 180, 255)
+            cv2.rectangle(output, (left, top), (w - 25, top + 88), (30, 30, 30), -1)
+            message = ("Canvas cleared - release fist" if clear_hold.confirmed
+                       else f"Hold fist to clear: {clear_hold.progress:.0%}")
+            cv2.putText(output, message, (left + 12, top + 24),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 1)
+            hint = "Z: Undo clear" if clear_hold.confirmed else "Release to cancel"
+            cv2.putText(output, hint, (left + 12, top + 49),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+            cv2.rectangle(output, (left + 12, top + 63), (left + 12 + bar_width, top + 76),
+                          (70, 70, 70), -1)
+            if clear_hold.progress > 0:
+                cv2.rectangle(output, (left + 12, top + 63),
+                              (left + 12 + int(bar_width * clear_hold.progress), top + 76), color, -1)
         cv2.imshow("CS 415 Project", output)
 
         key = cv2.waitKey(1) & 0xFF
@@ -218,9 +243,11 @@ def main():
                 print(f"Could not save drawing: {error}")
             save_notice_until = monotonic() + 4.0
         elif key == ord('z'):
+            clear_hold.reset()
             canvas.undo()
             history_paused = gesture in (GestureState.DRAW, GestureState.CLEAR)
         elif key == ord('y'):
+            clear_hold.reset()
             canvas.redo()
             history_paused = gesture in (GestureState.DRAW, GestureState.CLEAR)
         elif key == ord('e'):
@@ -240,6 +267,7 @@ def main():
             currentCamIdx = nextCamIdx
             canvas.endStroke()
             gaussian_filter.reset()
+            clear_hold.reset()
 
 
 if __name__ == "__main__":

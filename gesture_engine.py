@@ -2,6 +2,8 @@
 gesture_engine.py - Gesture State Dectector
 """
 
+from time import monotonic
+
 import numpy as np
 
 
@@ -11,6 +13,34 @@ class GestureState:
     CLEAR = "CLEAR CANVAS"
     RESIZE = "RESIZE BRUSH"
     NONE = "IDLE"
+
+
+class HoldToClear:
+    """Confirm a continuous fist hold once, using elapsed time rather than FPS."""
+    def __init__(self, hold_seconds=1.0):
+        if hold_seconds <= 0:
+            raise ValueError("hold_seconds must be positive")
+        self.hold_seconds = hold_seconds
+        self.reset()
+
+    def reset(self):
+        self._started_at = None
+        self.progress = 0.0
+        self.confirmed = False
+
+    def update(self, active, now=None):
+        """Return True only when an uninterrupted hold first reaches the limit."""
+        if not active:
+            self.reset()
+            return False
+        now = monotonic() if now is None else now
+        if self._started_at is None:
+            self._started_at = now
+        self.progress = min(1.0, max(0.0, (now - self._started_at) / self.hold_seconds))
+        if self.progress >= 1.0 and not self.confirmed:
+            self.confirmed = True
+            return True
+        return False
 
 
 class GestureEngine:
